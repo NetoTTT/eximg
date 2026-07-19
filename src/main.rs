@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use serde::{Deserialize, Serialize};
 
 const MIN_SIZE: f32 = 60.0;
@@ -65,6 +67,14 @@ struct ExImgApp {
     /// so we can offer a one-click "open at original size" action.
     original_size_offer: Option<egui::Vec2>,
     last_saved_geometry: Option<WindowGeometry>,
+    /// True while the window ignores the mouse entirely, letting clicks fall
+    /// through to whatever app is behind it (e.g. a drawing canvas).
+    click_through: bool,
+    /// Kept alive for the lifetime of the app; dropping it unregisters the
+    /// hotkey. Toggling click-through needs a *global* hotkey because once
+    /// the mouse passes through, our window may no longer have focus.
+    _hotkey_manager: Option<GlobalHotKeyManager>,
+    click_through_hotkey_id: u32,
 }
 
 fn history_file(data_dir: &Path) -> PathBuf {
@@ -93,6 +103,13 @@ impl ExImgApp {
         let _ = std::fs::create_dir_all(&pastes_dir);
         let history = load_history(&data_dir);
 
+        let click_through_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP);
+        let click_through_hotkey_id = click_through_hotkey.id();
+        let hotkey_manager = GlobalHotKeyManager::new().ok();
+        if let Some(manager) = &hotkey_manager {
+            let _ = manager.register(click_through_hotkey);
+        }
+
         Self {
             image: None,
             zoom: 1.0,
@@ -108,7 +125,15 @@ impl ExImgApp {
             thumbnails: HashMap::new(),
             original_size_offer: None,
             last_saved_geometry: None,
+            click_through: false,
+            _hotkey_manager: hotkey_manager,
+            click_through_hotkey_id,
         }
+    }
+
+    fn set_click_through(&mut self, ctx: &egui::Context, enabled: bool) {
+        self.click_through = enabled;
+        ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(enabled));
     }
 
     /// Loads (and caches) a small preview texture for a history entry.
@@ -299,6 +324,16 @@ impl eframe::App for ExImgApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let monitor_size = ctx.input(|i| i.viewport().monitor_size);
 
+        // Keep polling for the global click-through hotkey even when the
+        // window is idle/unfocused/passed-through, since that's exactly
+        // when we need it to still work.
+        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        if let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+            if event.id == self.click_through_hotkey_id && event.state == HotKeyState::Pressed {
+                self.set_click_through(ctx, !self.click_through);
+            }
+        }
+
         // Apply any pending window resize (after loading a new image).
         if let Some(size) = self.pending_resize.take() {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
@@ -380,6 +415,18 @@ impl eframe::App for ExImgApp {
                         .clicked()
                     {
                         self.show_history = !self.show_history;
+                    }
+
+                    if ui
+                        .selectable_label(self.click_through, "Ignorar mouse (Ctrl+Alt+P)")
+                        .on_hover_text(
+                            "Deixa os cliques passarem por baixo da imagem, direto pro app atras dela. \
+                             Use Ctrl+Alt+P de novo pra recuperar o controle (funciona mesmo sem foco na janela).",
+                        )
+                        .clicked()
+                    {
+                        let new_state = !self.click_through;
+                        self.set_click_through(ctx, new_state);
                     }
 
                     if let Some(target) = self.original_size_offer {
