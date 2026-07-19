@@ -25,6 +25,10 @@ above other windows without getting in the way of your drawing.
 
 ![History window](docs/media/history.gif)
 
+**Mirror image with `M`**
+
+![Mirror image with M](docs/media/mirror.gif)
+
 ## Features
 
 - Resizable, zoomable window that fits itself to the image's size and aspect
