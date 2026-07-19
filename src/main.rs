@@ -14,6 +14,125 @@ const MAX_START_FRACTION: f32 = 0.85;
 const MAX_HISTORY: usize = 100;
 const THUMB_SIZE: u32 = 48;
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Language {
+    En,
+    Pt,
+}
+
+impl Default for Language {
+    fn default() -> Self {
+        Language::En
+    }
+}
+
+impl Language {
+    fn display_name(self) -> &'static str {
+        match self {
+            Language::En => "English",
+            Language::Pt => "Portugues",
+        }
+    }
+}
+
+fn language_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("language.json")
+}
+
+fn load_language(data_dir: &Path) -> Language {
+    std::fs::read_to_string(language_file(data_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_language(data_dir: &Path, language: Language) {
+    if let Ok(s) = serde_json::to_string_pretty(&language) {
+        let _ = std::fs::write(language_file(data_dir), s);
+    }
+}
+
+/// All user-facing strings, in one place, so every label has both an
+/// English and a Portuguese version side by side instead of scattering
+/// `match self.language` calls through the UI code.
+struct Tr {
+    pin: &'static str,
+    paste: &'static str,
+    fit: &'static str,
+    reset: &'static str,
+    history: &'static str,
+    ignore_mouse: &'static str,
+    ignore_mouse_hover: &'static str,
+    history_window_title: &'static str,
+    history_heading: &'static str,
+    delete: &'static str,
+    delete_hover: &'static str,
+    drop_hint: &'static str,
+    settings: &'static str,
+    language: &'static str,
+    open_original_short: &'static str,
+    err_could_not_open: &'static str,
+    err_no_clipboard_access: &'static str,
+    err_clipboard_not_image: &'static str,
+    err_paste_save_failed: &'static str,
+    msg_pasted: &'static str,
+    err_no_clipboard_image: &'static str,
+    msg_loaded_current_size: &'static str,
+}
+
+fn tr(language: Language) -> Tr {
+    match language {
+        Language::En => Tr {
+            pin: "\u{1F4CC} Pin to top (T)",
+            paste: "Paste (Ctrl+V)",
+            fit: "Fit (F)",
+            reset: "100% (R)",
+            history: "History (H)",
+            ignore_mouse: "Click-through (Ctrl+Alt+P)",
+            ignore_mouse_hover: "Let clicks pass through to whatever is behind this window. Press Ctrl+Alt+P again to get control back (works even without focus).",
+            history_window_title: "ExImg - History",
+            history_heading: "History",
+            delete: "\u{1F5D1}",
+            delete_hover: "Remove from history (and delete the file, if it's a pasted image)",
+            drop_hint: "Drag an image onto this window or paste with Ctrl+V",
+            settings: "Settings",
+            language: "Language",
+            open_original_short: "Open at original size",
+            err_could_not_open: "Failed to open {path}: {err}",
+            err_no_clipboard_access: "Could not access the clipboard: {err}",
+            err_clipboard_not_image: "Could not read the clipboard image",
+            err_paste_save_failed: "Pasted, but failed to save to history: {err}",
+            msg_pasted: "Pasted image from clipboard",
+            err_no_clipboard_image: "No image on the clipboard ({err})",
+            msg_loaded_current_size: "Loaded at the window's current size ({w}x{h}).",
+        },
+        Language::Pt => Tr {
+            pin: "\u{1F4CC} Sempre no topo (T)",
+            paste: "Colar (Ctrl+V)",
+            fit: "Ajustar (F)",
+            reset: "100% (R)",
+            history: "Historico (H)",
+            ignore_mouse: "Ignorar mouse (Ctrl+Alt+P)",
+            ignore_mouse_hover: "Deixa os cliques passarem por baixo da imagem, direto pro app atras dela. Use Ctrl+Alt+P de novo pra recuperar o controle (funciona mesmo sem foco na janela).",
+            history_window_title: "ExImg - Historico",
+            history_heading: "Historico",
+            delete: "\u{1F5D1}",
+            delete_hover: "Remover do historico (e apagar o arquivo, se for uma imagem colada)",
+            drop_hint: "Arraste uma imagem para esta janela ou cole com Ctrl+V",
+            settings: "Configuracoes",
+            language: "Idioma",
+            open_original_short: "Abrir tamanho original",
+            err_could_not_open: "Falha ao abrir {path}: {err}",
+            err_no_clipboard_access: "Nao foi possivel acessar o clipboard: {err}",
+            err_clipboard_not_image: "Nao foi possivel interpretar a imagem do clipboard",
+            err_paste_save_failed: "Imagem colada, mas falhou ao salvar no historico: {err}",
+            msg_pasted: "Imagem colada da area de transferencia",
+            err_no_clipboard_image: "Sem imagem no clipboard ({err})",
+            msg_loaded_current_size: "Carregado no tamanho atual da janela ({w}x{h}).",
+        },
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 struct WindowGeometry {
     pos: [f32; 2],
@@ -75,6 +194,7 @@ struct ExImgApp {
     /// the mouse passes through, our window may no longer have focus.
     _hotkey_manager: Option<GlobalHotKeyManager>,
     click_through_hotkey_id: u32,
+    language: Language,
 }
 
 fn history_file(data_dir: &Path) -> PathBuf {
@@ -102,6 +222,7 @@ impl ExImgApp {
         let pastes_dir = data_dir.join("pastes");
         let _ = std::fs::create_dir_all(&pastes_dir);
         let history = load_history(&data_dir);
+        let language = load_language(&data_dir);
 
         let click_through_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP);
         let click_through_hotkey_id = click_through_hotkey.id();
@@ -128,6 +249,18 @@ impl ExImgApp {
             click_through: false,
             _hotkey_manager: hotkey_manager,
             click_through_hotkey_id,
+            language,
+        }
+    }
+
+    fn tr(&self) -> Tr {
+        tr(self.language)
+    }
+
+    fn set_language(&mut self, language: Language) {
+        if self.language != language {
+            self.language = language;
+            save_language(&self.data_dir, language);
         }
     }
 
@@ -234,7 +367,12 @@ impl ExImgApp {
                 self.add_history_entry(path.clone(), owned);
             }
             Err(e) => {
-                self.status = Some(format!("Falha ao abrir {}: {e}", path.display()));
+                self.status = Some(
+                    self.tr()
+                        .err_could_not_open
+                        .replace("{path}", &path.display().to_string())
+                        .replace("{err}", &e.to_string()),
+                );
             }
         }
     }
@@ -248,7 +386,11 @@ impl ExImgApp {
         let mut clipboard = match arboard::Clipboard::new() {
             Ok(c) => c,
             Err(e) => {
-                self.status = Some(format!("Nao foi possivel acessar o clipboard: {e}"));
+                self.status = Some(
+                    self.tr()
+                        .err_no_clipboard_access
+                        .replace("{err}", &e.to_string()),
+                );
                 return;
             }
         };
@@ -258,7 +400,7 @@ impl ExImgApp {
                 let h = img_data.height as u32;
                 let buf = img_data.bytes.into_owned();
                 let Some(rgba) = image::RgbaImage::from_raw(w, h, buf) else {
-                    self.status = Some("Nao foi possivel interpretar a imagem do clipboard".into());
+                    self.status = Some(self.tr().err_clipboard_not_image.to_string());
                     return;
                 };
                 let dyn_img = image::DynamicImage::ImageRgba8(rgba);
@@ -269,17 +411,25 @@ impl ExImgApp {
                     .unwrap_or(0);
                 let save_path = self.pastes_dir.join(format!("paste_{stamp}.png"));
                 if let Err(e) = dyn_img.save(&save_path) {
-                    self.status = Some(format!("Imagem colada, mas falhou ao salvar no historico: {e}"));
+                    self.status = Some(
+                        self.tr()
+                            .err_paste_save_failed
+                            .replace("{err}", &e.to_string()),
+                    );
                 } else {
                     self.add_history_entry(save_path.clone(), true);
-                    self.status = Some("Imagem colada da area de transferencia".into());
+                    self.status = Some(self.tr().msg_pasted.to_string());
                 }
 
                 self.set_image_from_dynamic(ctx, dyn_img, max_monitor_size, resize_window);
                 self.current_path = Some(save_path);
             }
             Err(e) => {
-                self.status = Some(format!("Sem imagem no clipboard ({e})"));
+                self.status = Some(
+                    self.tr()
+                        .err_no_clipboard_image
+                        .replace("{err}", &e.to_string()),
+                );
             }
         }
     }
@@ -390,39 +540,31 @@ impl eframe::App for ExImgApp {
         egui::TopBottomPanel::top("toolbar")
             .exact_height(28.0)
             .show(ctx, |ui| {
+                let t = self.tr();
                 ui.horizontal_centered(|ui| {
-                    if ui
-                        .selectable_label(self.always_on_top, "\u{1F4CC} Sempre no topo (T)")
-                        .clicked()
-                    {
+                    if ui.selectable_label(self.always_on_top, t.pin).clicked() {
                         self.toggle_always_on_top(ctx);
                     }
 
-                    if ui.button("Colar (Ctrl+V)").clicked() {
+                    if ui.button(t.paste).clicked() {
                         self.try_paste_clipboard(ctx, monitor_size, false);
                     }
 
-                    if ui.button("Ajustar (F)").clicked() {
+                    if ui.button(t.fit).clicked() {
                         let avail = ui.available_size();
                         self.fit_to_window(avail);
                     }
-                    if ui.button("100% (R)").clicked() {
+                    if ui.button(t.reset).clicked() {
                         self.reset_zoom();
                     }
 
-                    if ui
-                        .selectable_label(self.show_history, "Historico (H)")
-                        .clicked()
-                    {
+                    if ui.selectable_label(self.show_history, t.history).clicked() {
                         self.show_history = !self.show_history;
                     }
 
                     if ui
-                        .selectable_label(self.click_through, "Ignorar mouse (Ctrl+Alt+P)")
-                        .on_hover_text(
-                            "Deixa os cliques passarem por baixo da imagem, direto pro app atras dela. \
-                             Use Ctrl+Alt+P de novo pra recuperar o controle (funciona mesmo sem foco na janela).",
-                        )
+                        .selectable_label(self.click_through, t.ignore_mouse)
+                        .on_hover_text(t.ignore_mouse_hover)
                         .clicked()
                     {
                         let new_state = !self.click_through;
@@ -433,8 +575,8 @@ impl eframe::App for ExImgApp {
                         ui.separator();
                         if ui
                             .button(format!(
-                                "Abrir tamanho original ({}x{})",
-                                target.x as i32, target.y as i32
+                                "{} ({}x{})",
+                                t.open_original_short, target.x as i32, target.y as i32
                             ))
                             .clicked()
                         {
@@ -442,6 +584,20 @@ impl eframe::App for ExImgApp {
                             self.original_size_offer = None;
                         }
                     }
+
+                    ui.separator();
+                    ui.menu_button(t.settings, |ui| {
+                        ui.label(t.language);
+                        for lang in [Language::En, Language::Pt] {
+                            if ui
+                                .radio(self.language == lang, lang.display_name())
+                                .clicked()
+                            {
+                                self.set_language(lang);
+                                ui.close_menu();
+                            }
+                        }
+                    });
 
                     if let Some(img) = &self.image {
                         ui.label(format!(
@@ -465,10 +621,11 @@ impl eframe::App for ExImgApp {
             let mut open_original_size = false;
             let mut close_history = false;
 
+            let t = self.tr();
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("eximg_history"),
                 egui::ViewportBuilder::default()
-                    .with_title("ExImg - Historico")
+                    .with_title(t.history_window_title)
                     .with_inner_size([260.0, 480.0])
                     .with_min_inner_size([180.0, 200.0]),
                 |ctx, _class| {
@@ -479,18 +636,19 @@ impl eframe::App for ExImgApp {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         if let Some(target) = self.original_size_offer {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(format!(
-                                    "Carregado no tamanho atual da janela ({}x{}).",
-                                    target.x as i32, target.y as i32
-                                ));
-                                if ui.button("Abrir tamanho original").clicked() {
+                                ui.label(
+                                    t.msg_loaded_current_size
+                                        .replace("{w}", &(target.x as i32).to_string())
+                                        .replace("{h}", &(target.y as i32).to_string()),
+                                );
+                                if ui.button(t.open_original_short).clicked() {
                                     open_original_size = true;
                                 }
                             });
                             ui.separator();
                         }
 
-                        ui.heading("Historico");
+                        ui.heading(t.history_heading);
                         ui.separator();
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             let paths: Vec<PathBuf> =
@@ -523,8 +681,8 @@ impl eframe::App for ExImgApp {
                                         });
                                     }
                                     let removed = ui
-                                        .button("\u{1F5D1}")
-                                        .on_hover_text("Remover do historico (e apagar o arquivo, se for uma imagem colada)")
+                                        .button(t.delete)
+                                        .on_hover_text(t.delete_hover)
                                         .clicked();
                                     let clicked = ui
                                         .selectable_label(is_current, &short_label)
@@ -589,8 +747,9 @@ impl eframe::App for ExImgApp {
 
                 let Some(img) = &self.image else {
                     if !self.always_on_top {
+                        let hint = self.tr().drop_hint;
                         ui.centered_and_justified(|ui| {
-                            ui.label("Arraste uma imagem para esta janela ou cole com Ctrl+V");
+                            ui.label(hint);
                         });
                     }
                     return;

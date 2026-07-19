@@ -1,6 +1,6 @@
 [package]
 name = "eximg"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "ExImg - a fast reference image viewer for artists"
 authors = ["ExImg"]
