@@ -63,6 +63,8 @@ struct Tr {
     history: &'static str,
     ignore_mouse: &'static str,
     ignore_mouse_hover: &'static str,
+    mirror: &'static str,
+    mirror_hover: &'static str,
     history_window_title: &'static str,
     history_heading: &'static str,
     delete: &'static str,
@@ -90,6 +92,8 @@ fn tr(language: Language) -> Tr {
             history: "History (H)",
             ignore_mouse: "Click-through (Ctrl+Alt+P)",
             ignore_mouse_hover: "Let clicks pass through to whatever is behind this window. Press Ctrl+Alt+P again to get control back (works even without focus).",
+            mirror: "Mirror (M)",
+            mirror_hover: "Flip the image horizontally, useful for spotting drawing mistakes.",
             history_window_title: "ExImg - History",
             history_heading: "History",
             delete: "\u{1F5D1}",
@@ -114,6 +118,8 @@ fn tr(language: Language) -> Tr {
             history: "Historico (H)",
             ignore_mouse: "Ignorar mouse (Ctrl+Alt+P)",
             ignore_mouse_hover: "Deixa os cliques passarem por baixo da imagem, direto pro app atras dela. Use Ctrl+Alt+P de novo pra recuperar o controle (funciona mesmo sem foco na janela).",
+            mirror: "Espelhar (M)",
+            mirror_hover: "Inverte a imagem horizontalmente, util pra notar erros de desenho.",
             history_window_title: "ExImg - Historico",
             history_heading: "Historico",
             delete: "\u{1F5D1}",
@@ -166,6 +172,11 @@ struct HistoryEntry {
 
 struct LoadedImage {
     texture: egui::TextureHandle,
+    /// Kept around so a horizontal flip can be baked into a second texture
+    /// on demand; egui's texture UVs don't support a reversed (flipped)
+    /// rect (it degenerates into a solid-color fill instead of the image).
+    rgba: image::RgbaImage,
+    mirrored_texture: Option<egui::TextureHandle>,
     size: egui::Vec2,
 }
 
@@ -195,6 +206,9 @@ struct ExImgApp {
     _hotkey_manager: Option<GlobalHotKeyManager>,
     click_through_hotkey_id: u32,
     language: Language,
+    /// Horizontal-flip the displayed image (a classic trick for spotting
+    /// proportion/anatomy mistakes in a drawing).
+    mirrored: bool,
 }
 
 fn history_file(data_dir: &Path) -> PathBuf {
@@ -250,6 +264,7 @@ impl ExImgApp {
             _hotkey_manager: hotkey_manager,
             click_through_hotkey_id,
             language,
+            mirrored: false,
         }
     }
 
@@ -267,6 +282,34 @@ impl ExImgApp {
     fn set_click_through(&mut self, ctx: &egui::Context, enabled: bool) {
         self.click_through = enabled;
         ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(enabled));
+    }
+
+    fn toggle_mirrored(&mut self) {
+        self.mirrored = !self.mirrored;
+    }
+
+    /// Lazily bakes a horizontally-flipped copy of the current image into a
+    /// second texture. egui's `Image::uv()` can't just be given a
+    /// reversed rect to flip it: a reversed uv rect degenerates into a
+    /// solid-color fill instead of the (mirrored) image, so the flip has to
+    /// happen in the pixel data instead.
+    fn ensure_mirrored_texture(&mut self, ctx: &egui::Context) {
+        if !self.mirrored {
+            return;
+        }
+        if let Some(img) = &mut self.image {
+            if img.mirrored_texture.is_none() {
+                let flipped = image::imageops::flip_horizontal(&img.rgba);
+                let (w, h) = (flipped.width() as usize, flipped.height() as usize);
+                let color_image =
+                    egui::ColorImage::from_rgba_unmultiplied([w, h], flipped.as_raw());
+                img.mirrored_texture = Some(ctx.load_texture(
+                    "current_image_mirrored",
+                    color_image,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
     }
 
     /// Loads (and caches) a small preview texture for a history entry.
@@ -326,6 +369,8 @@ impl ExImgApp {
         let img_size = egui::vec2(w as f32, h as f32);
         self.image = Some(LoadedImage {
             texture,
+            rgba,
+            mirrored_texture: None,
             size: img_size,
         });
         self.zoom = 1.0;
@@ -536,6 +581,12 @@ impl eframe::App for ExImgApp {
             self.show_history = !self.show_history;
         }
 
+        // M horizontally flips (mirrors) the displayed image.
+        let toggle_mirror_key = ctx.input(|i| i.key_pressed(egui::Key::M) && !i.modifiers.ctrl);
+        if toggle_mirror_key {
+            self.toggle_mirrored();
+        }
+
         if !self.always_on_top {
         egui::TopBottomPanel::top("toolbar")
             .exact_height(28.0)
@@ -569,6 +620,14 @@ impl eframe::App for ExImgApp {
                     {
                         let new_state = !self.click_through;
                         self.set_click_through(ctx, new_state);
+                    }
+
+                    if ui
+                        .selectable_label(self.mirrored, t.mirror)
+                        .on_hover_text(t.mirror_hover)
+                        .clicked()
+                    {
+                        self.toggle_mirrored();
                     }
 
                     if let Some(target) = self.original_size_offer {
@@ -745,6 +804,8 @@ impl eframe::App for ExImgApp {
                     self.reset_zoom();
                 }
 
+                self.ensure_mirrored_texture(ctx);
+
                 let Some(img) = &self.image else {
                     if !self.always_on_top {
                         let hint = self.tr().drop_hint;
@@ -789,7 +850,12 @@ impl eframe::App for ExImgApp {
                 let draw_size = img.size * self.zoom;
                 let center = rect.center() + self.pan;
                 let image_rect = egui::Rect::from_center_size(center, draw_size);
-                egui::Image::new(&img.texture).paint_at(ui, image_rect);
+                let display_texture = if self.mirrored {
+                    img.mirrored_texture.as_ref().unwrap_or(&img.texture)
+                } else {
+                    &img.texture
+                };
+                egui::Image::new(display_texture).paint_at(ui, image_rect);
             });
     }
 }

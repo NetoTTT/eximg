@@ -45,6 +45,8 @@ above other windows without getting in the way of your drawing.
   resolution on demand.
 - English/Portuguese UI language, switchable from the Settings menu
   (defaults to English) and remembered between launches.
+- Mirror (`M`): flips the image horizontally, handy for spotting proportion
+  and drawing mistakes.
 
 ## Controls
 
@@ -60,6 +62,7 @@ above other windows without getting in the way of your drawing.
 | Move window while pinned    | Right-click drag                        |
 | Toggle history window       | `H`                                      |
 | Click-through overlay       | `Ctrl+Alt+P` (works even without focus) |
+| Mirror image horizontally   | `M`                                      |
 
 ## Building
 
