@@ -7,6 +7,24 @@ drawing canvas so you always have a reference image at hand. It resizes and
 zooms freely, adapts to whatever image you throw at it, and can pin itself
 above other windows without getting in the way of your drawing.
 
+## Demo
+
+**Resizing, drag and drop, and pinning to top (`T`)**
+
+![Resizing, drag and drop, and pin to top](docs/media/resize-drop-pin.gif)
+
+**Copy/paste with `V`**
+
+![Copy and paste with V](docs/media/copy-paste.gif)
+
+**Click-through overlay (`Ctrl+Alt+P`)**
+
+![Click-through overlay with Ctrl+Alt+P](docs/media/click-through.gif)
+
+**History window**
+
+![History window](docs/media/history.gif)
+
 ## Features
 
 - Resizable, zoomable window that fits itself to the image's size and aspect
@@ -25,12 +43,14 @@ above other windows without getting in the way of your drawing.
 - "Open at original size" option when an image is loaded without resizing
   the window (e.g. from history or paste), so you can still see it at native
   resolution on demand.
+- English/Portuguese UI language, switchable from the Settings menu
+  (defaults to English) and remembered between launches.
 
 ## Controls
 
 | Action                     | Shortcut / control                     |
 | --------------------------- | --------------------------------------- |
-| Paste image from clipboard  | `V` (with or without Ctrl), or the "Colar" button |
+| Paste image from clipboard  | `V` (with or without Ctrl), or the "Paste" button |
 | Drag and drop a file        | Drop it anywhere on the window          |
 | Zoom                        | Mouse wheel                             |
 | Pan                         | Left-click drag                         |
