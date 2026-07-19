@@ -2,7 +2,7 @@
 name = "eximg"
 version = "0.1.0"
 edition = "2024"
-description = "ExImg - visualizador de imagens de referencia"
+description = "ExImg - a fast reference image viewer for artists"
 authors = ["ExImg"]
 license = "GPL-3.0-or-later"
 build = "build.rs"
@@ -23,7 +23,7 @@ winres = "0.1"
 [package.metadata.packager]
 product_name = "ExImg"
 identifier = "com.eximg.app"
-description = "Visualizador de imagens de referencia para desenhistas"
+description = "A fast reference image viewer for artists"
 authors = ["ExImg"]
 license_file = "LICENSE"
 icons = ["assets/icon.ico"]
