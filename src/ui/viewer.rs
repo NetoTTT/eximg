@@ -29,7 +29,7 @@ impl ExImgApp {
 
                 let Some(img) = &self.image else {
                     #[cfg(windows)]
-                    self.update_auto_passthrough(ctx, frame, egui::Rect::NOTHING);
+                    self.apply_auto_passthrough(ctx, Some(false));
                     if !self.always_on_top {
                         let hint = self.tr().drop_hint;
                         ui.centered_and_justified(|ui| {
@@ -93,7 +93,11 @@ impl ExImgApp {
                         egui::pos2(image_rect.min.x * ppp, image_rect.min.y * ppp),
                         egui::pos2(image_rect.max.x * ppp, image_rect.max.y * ppp),
                     );
-                    self.update_auto_passthrough(ctx, frame, rect_phys);
+                    let mirrored = self.mirrored;
+                    let hovering = self.image.as_ref().and_then(|img| {
+                        crate::hittest::cursor_hits_image(frame, rect_phys, &img.rgba, mirrored)
+                    });
+                    self.apply_auto_passthrough(ctx, hovering);
                 }
 
                 let sized_texture = egui::load::SizedTexture::new(display_texture_id, img_size);

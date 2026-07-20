@@ -107,17 +107,16 @@ impl ExImgApp {
         }
     }
 
-    /// Called once per frame with the image's on-screen rect (physical
-    /// pixels) so it can automatically toggle mouse passthrough based on
-    /// whether the cursor is currently over the image. Only takes effect
-    /// while pinned and the manual Ctrl+Alt+P override isn't engaged, so it
-    /// never fights with that.
+    /// Called once per frame with whether the cursor is currently over a
+    /// non-transparent pixel of the image (`None` if unknown yet), so it
+    /// can automatically toggle mouse passthrough accordingly. Only takes
+    /// effect while pinned and the manual Ctrl+Alt+P override isn't
+    /// engaged, so it never fights with that.
     #[cfg(windows)]
-    pub(crate) fn update_auto_passthrough(
+    pub(crate) fn apply_auto_passthrough(
         &mut self,
         ctx: &egui::Context,
-        frame: &eframe::Frame,
-        image_rect_phys: egui::Rect,
+        hovering_image: Option<bool>,
     ) {
         if self.click_through {
             // The manual override owns MousePassthrough right now.
@@ -131,7 +130,7 @@ impl ExImgApp {
             }
             return;
         }
-        let Some(hovering_image) = crate::hittest::cursor_in_rect(frame, image_rect_phys) else {
+        let Some(hovering_image) = hovering_image else {
             return;
         };
         let want_passthrough = !hovering_image;

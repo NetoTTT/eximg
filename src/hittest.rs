@@ -22,10 +22,22 @@ fn hwnd_from_frame(frame: &eframe::Frame) -> Option<HWND> {
     }
 }
 
-/// Returns whether the OS cursor is currently within `rect_phys` (given in
-/// physical-pixel client coordinates), or `None` if that can't be
-/// determined yet (no window handle, or the Win32 calls failed).
-pub(crate) fn cursor_in_rect(frame: &eframe::Frame, rect_phys: egui::Rect) -> Option<bool> {
+const ALPHA_THRESHOLD: u8 = 10;
+
+/// Returns whether the OS cursor is currently over a non-transparent pixel
+/// of the image within `rect_phys` (its on-screen rect, in physical-pixel
+/// client coordinates), or `None` if that can't be determined yet (no
+/// window handle, or the Win32 calls failed).
+///
+/// Checking the source pixel's alpha (not just the bounding rect) means
+/// holes in a PNG reference let clicks fall through too, not just the area
+/// strictly outside the image's rectangle.
+pub(crate) fn cursor_hits_image(
+    frame: &eframe::Frame,
+    rect_phys: egui::Rect,
+    rgba: &image::RgbaImage,
+    mirrored: bool,
+) -> Option<bool> {
     let hwnd = hwnd_from_frame(frame)?;
     let mut pt = POINT::default();
     unsafe {
@@ -36,5 +48,20 @@ pub(crate) fn cursor_in_rect(frame: &eframe::Frame, rect_phys: egui::Rect) -> Op
     }
     let x = pt.x as f32;
     let y = pt.y as f32;
-    Some(x >= rect_phys.min.x && x < rect_phys.max.x && y >= rect_phys.min.y && y < rect_phys.max.y)
+    if x < rect_phys.min.x || x >= rect_phys.max.x || y < rect_phys.min.y || y >= rect_phys.max.y {
+        return Some(false);
+    }
+
+    let rel_x = (x - rect_phys.min.x) / rect_phys.width();
+    let rel_y = (y - rect_phys.min.y) / rect_phys.height();
+    let w = rgba.width() as i32;
+    let h = rgba.height() as i32;
+    let mut sx = (rel_x * w as f32).floor() as i32;
+    let sy = ((rel_y * h as f32).floor() as i32).clamp(0, h - 1);
+    sx = sx.clamp(0, w - 1);
+    if mirrored {
+        sx = w - 1 - sx;
+    }
+    let alpha = rgba.get_pixel(sx as u32, sy as u32).0[3];
+    Some(alpha > ALPHA_THRESHOLD)
 }
