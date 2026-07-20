@@ -52,6 +52,21 @@ pub(crate) struct ExImgApp {
     /// Horizontal-flip the displayed image (a classic trick for spotting
     /// proportion/anatomy mistakes in a drawing).
     pub(crate) mirrored: bool,
+    /// Tracks the last `MousePassthrough` state *we* (the auto-hover logic,
+    /// not the manual Ctrl+Alt+P override) sent, so we only send the
+    /// viewport command when it actually changes instead of every frame.
+    pub(crate) auto_passthrough_active: bool,
+    /// Which of R/F was last applied without the user touching zoom/pan
+    /// afterwards, so pressing the same one again toggles back to whatever
+    /// view was active before it, instead of just re-applying itself.
+    pub(crate) last_zoom_action: Option<ZoomAction>,
+    pub(crate) zoom_before_action: (f32, egui::Vec2),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZoomAction {
+    Reset,
+    Fit,
 }
 
 impl ExImgApp {
@@ -86,6 +101,43 @@ impl ExImgApp {
             click_through_hotkey_id,
             language,
             mirrored: false,
+            auto_passthrough_active: false,
+            last_zoom_action: None,
+            zoom_before_action: (1.0, egui::Vec2::ZERO),
+        }
+    }
+
+    /// Called once per frame with the image's on-screen rect (physical
+    /// pixels) so it can automatically toggle mouse passthrough based on
+    /// whether the cursor is currently over the image. Only takes effect
+    /// while pinned and the manual Ctrl+Alt+P override isn't engaged, so it
+    /// never fights with that.
+    #[cfg(windows)]
+    pub(crate) fn update_auto_passthrough(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+        image_rect_phys: egui::Rect,
+    ) {
+        if self.click_through {
+            // The manual override owns MousePassthrough right now.
+            self.auto_passthrough_active = false;
+            return;
+        }
+        if !self.always_on_top {
+            if self.auto_passthrough_active {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(false));
+                self.auto_passthrough_active = false;
+            }
+            return;
+        }
+        let Some(hovering_image) = crate::hittest::cursor_in_rect(frame, image_rect_phys) else {
+            return;
+        };
+        let want_passthrough = !hovering_image;
+        if want_passthrough != self.auto_passthrough_active {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want_passthrough));
+            self.auto_passthrough_active = want_passthrough;
         }
     }
 
@@ -196,6 +248,7 @@ impl ExImgApp {
         });
         self.zoom = 1.0;
         self.pan = egui::Vec2::ZERO;
+        self.forget_zoom_toggle();
 
         // Compute the window size we want: the image size, capped to a
         // fraction of the monitor so huge references still fit on screen.
@@ -301,16 +354,40 @@ impl ExImgApp {
     }
 
     pub(crate) fn fit_to_window(&mut self, avail: egui::Vec2) {
+        if self.last_zoom_action == Some(ZoomAction::Fit) {
+            self.restore_zoom_before_action();
+            return;
+        }
         if let Some(img) = &self.image {
             let scale = (avail.x / img.size.x).min(avail.y / img.size.y);
+            self.zoom_before_action = (self.zoom, self.pan);
             self.zoom = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
             self.pan = egui::Vec2::ZERO;
+            self.last_zoom_action = Some(ZoomAction::Fit);
         }
     }
 
     pub(crate) fn reset_zoom(&mut self) {
+        if self.last_zoom_action == Some(ZoomAction::Reset) {
+            self.restore_zoom_before_action();
+            return;
+        }
+        self.zoom_before_action = (self.zoom, self.pan);
         self.zoom = 1.0;
         self.pan = egui::Vec2::ZERO;
+        self.last_zoom_action = Some(ZoomAction::Reset);
+    }
+
+    fn restore_zoom_before_action(&mut self) {
+        (self.zoom, self.pan) = self.zoom_before_action;
+        self.last_zoom_action = None;
+    }
+
+    /// Call whenever the user manually changes zoom/pan (scroll, drag),
+    /// so a later R/F press starts a fresh toggle instead of "restoring"
+    /// to a now-stale pre-R/F view.
+    pub(crate) fn forget_zoom_toggle(&mut self) {
+        self.last_zoom_action = None;
     }
 
     /// Pinning (always-on-top) also switches the window to a borderless,
@@ -337,13 +414,16 @@ impl eframe::App for ExImgApp {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let monitor_size = ctx.input(|i| i.viewport().monitor_size);
 
         // Keep polling for the global click-through hotkey even when the
         // window is idle/unfocused/passed-through, since that's exactly
-        // when we need it to still work.
-        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        // when we need it to still work. While pinned we also poll the
+        // cursor position for the auto-hover passthrough, so repaint a
+        // little faster then to keep that feeling responsive.
+        let poll_interval = if self.always_on_top { 40 } else { 150 };
+        ctx.request_repaint_after(std::time::Duration::from_millis(poll_interval));
         if let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
             if event.id == self.click_through_hotkey_id && event.state == HotKeyState::Pressed {
                 self.set_click_through(ctx, !self.click_through);
@@ -410,6 +490,6 @@ impl eframe::App for ExImgApp {
 
         self.show_toolbar(ctx, monitor_size);
         self.show_history_window(ctx, monitor_size);
-        self.show_viewer(ctx);
+        self.show_viewer(ctx, frame);
     }
 }

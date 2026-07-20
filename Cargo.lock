@@ -1101,8 +1101,10 @@ dependencies = [
  "egui",
  "global-hotkey",
  "image",
+ "raw-window-handle",
  "serde",
  "serde_json",
+ "windows 0.58.0",
  "winres",
 ]
 

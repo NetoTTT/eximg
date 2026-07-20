@@ -3,7 +3,10 @@ use eframe::egui;
 use crate::app::ExImgApp;
 
 impl ExImgApp {
-    pub(crate) fn show_viewer(&mut self, ctx: &egui::Context) {
+    pub(crate) fn show_viewer(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        #[cfg(not(windows))]
+        let _ = &frame;
+
         let panel_fill = if self.always_on_top {
             egui::Color32::TRANSPARENT
         } else {
@@ -25,6 +28,8 @@ impl ExImgApp {
                 self.ensure_mirrored_texture(ctx);
 
                 let Some(img) = &self.image else {
+                    #[cfg(windows)]
+                    self.update_auto_passthrough(ctx, frame, egui::Rect::NOTHING);
                     if !self.always_on_top {
                         let hint = self.tr().drop_hint;
                         ui.centered_and_justified(|ui| {
@@ -32,6 +37,16 @@ impl ExImgApp {
                         });
                     }
                     return;
+                };
+                // Grab everything we need from `img` up front, so its
+                // borrow of `self.image` ends here and we're free to call
+                // `&mut self` methods (forget_zoom_toggle,
+                // update_auto_passthrough) for the rest of this closure.
+                let img_size = img.size;
+                let display_texture_id = if self.mirrored {
+                    img.mirrored_texture.as_ref().unwrap_or(&img.texture).id()
+                } else {
+                    img.texture.id()
                 };
 
                 let response = ui.allocate_response(avail, egui::Sense::click_and_drag());
@@ -58,22 +73,31 @@ impl ExImgApp {
                         let scale_ratio = new_zoom / old_zoom;
                         self.pan += pointer_offset - pointer_offset * scale_ratio;
                         self.zoom = new_zoom;
+                        self.forget_zoom_toggle();
                     }
                 }
 
                 if response.dragged() {
                     self.pan += response.drag_delta();
+                    self.forget_zoom_toggle();
                 }
 
-                let draw_size = img.size * self.zoom;
+                let draw_size = img_size * self.zoom;
                 let center = rect.center() + self.pan;
                 let image_rect = egui::Rect::from_center_size(center, draw_size);
-                let display_texture = if self.mirrored {
-                    img.mirrored_texture.as_ref().unwrap_or(&img.texture)
-                } else {
-                    &img.texture
-                };
-                egui::Image::new(display_texture).paint_at(ui, image_rect);
+
+                #[cfg(windows)]
+                {
+                    let ppp = ctx.pixels_per_point();
+                    let rect_phys = egui::Rect::from_min_max(
+                        egui::pos2(image_rect.min.x * ppp, image_rect.min.y * ppp),
+                        egui::pos2(image_rect.max.x * ppp, image_rect.max.y * ppp),
+                    );
+                    self.update_auto_passthrough(ctx, frame, rect_phys);
+                }
+
+                let sized_texture = egui::load::SizedTexture::new(display_texture_id, img_size);
+                egui::Image::new(sized_texture).paint_at(ui, image_rect);
             });
     }
 }

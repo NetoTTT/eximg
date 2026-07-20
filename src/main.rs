@@ -3,6 +3,8 @@
 mod app;
 mod geometry;
 mod history;
+#[cfg(windows)]
+mod hittest;
 mod hotkeys;
 mod i18n;
 mod ui;
