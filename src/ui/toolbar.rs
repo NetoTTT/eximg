@@ -2,6 +2,7 @@ use eframe::egui;
 
 use crate::app::ExImgApp;
 use crate::i18n::Language;
+use crate::settings::RendererBackend;
 
 impl ExImgApp {
     pub(crate) fn show_toolbar(&mut self, ctx: &egui::Context, monitor_size: Option<egui::Vec2>) {
@@ -40,7 +41,7 @@ impl ExImgApp {
                         .clicked()
                     {
                         let new_state = !self.click_through;
-                        self.set_click_through(ctx, new_state);
+                        self.set_click_through(new_state);
                     }
 
                     if ui
@@ -76,6 +77,39 @@ impl ExImgApp {
                                 self.set_language(lang);
                                 ui.close_menu();
                             }
+                        }
+
+                        ui.separator();
+                        let mut alt_override = self.settings.alt_override_enabled;
+                        if ui
+                            .checkbox(&mut alt_override, t.alt_override_setting)
+                            .on_hover_text(t.alt_override_setting_hover)
+                            .changed()
+                        {
+                            self.set_alt_override_enabled(alt_override);
+                        }
+
+                        ui.separator();
+                        ui.label(t.renderer_label);
+                        let selected_backend = self.settings.renderer_backend;
+                        if ui
+                            .radio(selected_backend == RendererBackend::Glow, t.renderer_glow)
+                            .on_hover_text(t.renderer_glow_hover)
+                            .clicked()
+                        {
+                            self.set_renderer_backend(RendererBackend::Glow);
+                        }
+                        if ui
+                            .radio(selected_backend == RendererBackend::Wgpu, t.renderer_wgpu)
+                            .on_hover_text(t.renderer_wgpu_hover)
+                            .clicked()
+                        {
+                            self.set_renderer_backend(RendererBackend::Wgpu);
+                        }
+                        if self.settings.renderer_backend != self.launched_with_backend
+                            && ui.button(t.renderer_restart_button).clicked()
+                        {
+                            crate::settings::restart_app();
                         }
                     });
 

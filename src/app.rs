@@ -9,6 +9,7 @@ use crate::geometry::{save_geometry, WindowGeometry};
 use crate::history::{load_history, save_history, HistoryEntry, MAX_HISTORY, THUMB_SIZE};
 use crate::hotkeys::register_click_through_hotkey;
 use crate::i18n::{load_language, save_language, tr, Language, Tr};
+use crate::settings::{load_settings, save_settings, Settings};
 
 pub(crate) const MIN_SIZE: f32 = 60.0;
 pub(crate) const MAX_START_FRACTION: f32 = 0.85;
@@ -52,15 +53,19 @@ pub(crate) struct ExImgApp {
     /// Horizontal-flip the displayed image (a classic trick for spotting
     /// proportion/anatomy mistakes in a drawing).
     pub(crate) mirrored: bool,
-    /// Tracks the last `MousePassthrough` state *we* (the auto-hover logic,
-    /// not the manual Ctrl+Alt+P override) sent, so we only send the
-    /// viewport command when it actually changes instead of every frame.
-    pub(crate) auto_passthrough_active: bool,
     /// Which of R/F was last applied without the user touching zoom/pan
     /// afterwards, so pressing the same one again toggles back to whatever
     /// view was active before it, instead of just re-applying itself.
     pub(crate) last_zoom_action: Option<ZoomAction>,
     pub(crate) zoom_before_action: (f32, egui::Vec2),
+    pub(crate) settings: Settings,
+    /// The renderer backend this running process actually launched with,
+    /// so we can tell when a Settings change to it is pending a restart
+    /// (as opposed to just comparing against itself every frame).
+    pub(crate) launched_with_backend: crate::settings::RendererBackend,
+    /// Tracks the last `MousePassthrough` state we sent, so we only send
+    /// the viewport command when it actually changes.
+    pub(crate) passthrough_active: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,6 +83,7 @@ impl ExImgApp {
         let _ = std::fs::create_dir_all(&pastes_dir);
         let history = load_history(&data_dir);
         let language = load_language(&data_dir);
+        let settings = load_settings(&data_dir);
 
         let (hotkey_manager, click_through_hotkey_id) = register_click_through_hotkey();
 
@@ -101,42 +107,67 @@ impl ExImgApp {
             click_through_hotkey_id,
             language,
             mirrored: false,
-            auto_passthrough_active: false,
             last_zoom_action: None,
             zoom_before_action: (1.0, egui::Vec2::ZERO),
+            launched_with_backend: settings.renderer_backend,
+            passthrough_active: false,
+            settings,
+        }
+    }
+
+    pub(crate) fn set_alt_override_enabled(&mut self, enabled: bool) {
+        if self.settings.alt_override_enabled != enabled {
+            self.settings.alt_override_enabled = enabled;
+            save_settings(&self.data_dir, self.settings);
+        }
+    }
+
+    pub(crate) fn set_renderer_backend(&mut self, backend: crate::settings::RendererBackend) {
+        if self.settings.renderer_backend != backend {
+            self.settings.renderer_backend = backend;
+            save_settings(&self.data_dir, self.settings);
         }
     }
 
     /// Called once per frame with whether the cursor is currently over a
     /// non-transparent pixel of the image (`None` if unknown yet), so it
-    /// can automatically toggle mouse passthrough accordingly. Only takes
-    /// effect while pinned and the manual Ctrl+Alt+P override isn't
-    /// engaged, so it never fights with that.
+    /// can toggle `MousePassthrough` accordingly: interactive over the
+    /// image, click-through everywhere else while pinned. Only sends the
+    /// viewport command when the desired state actually changes.
     #[cfg(windows)]
-    pub(crate) fn apply_auto_passthrough(
-        &mut self,
-        ctx: &egui::Context,
-        hovering_image: Option<bool>,
-    ) {
-        if self.click_through {
-            // The manual override owns MousePassthrough right now.
-            self.auto_passthrough_active = false;
-            return;
-        }
+    pub(crate) fn apply_click_through(&mut self, ctx: &egui::Context, hovering_image: Option<bool>) {
         if !self.always_on_top {
-            if self.auto_passthrough_active {
+            if self.passthrough_active {
                 ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(false));
-                self.auto_passthrough_active = false;
+                self.passthrough_active = false;
             }
             return;
         }
-        let Some(hovering_image) = hovering_image else {
+        if self.click_through {
+            // The manual override forces click-through everywhere.
+            self.set_passthrough(ctx, true);
             return;
-        };
-        let want_passthrough = !hovering_image;
-        if want_passthrough != self.auto_passthrough_active {
-            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want_passthrough));
-            self.auto_passthrough_active = want_passthrough;
+        }
+        // Holding Alt forces the whole window interactive, regardless of
+        // hover/alpha, matching PureRef's "hold Alt to interact with
+        // everything" convention (handy for reaching the toolbar/history
+        // button, or any part of the image that's mostly transparent).
+        // Queried straight from the OS, not egui's modifiers: once
+        // click-through is active the window isn't focused, so it never
+        // receives the key event egui's modifiers would rely on.
+        if self.settings.alt_override_enabled && crate::hittest::alt_is_held() {
+            self.set_passthrough(ctx, false);
+            return;
+        }
+        let want_passthrough = !hovering_image.unwrap_or(true);
+        self.set_passthrough(ctx, want_passthrough);
+    }
+
+    #[cfg(windows)]
+    fn set_passthrough(&mut self, ctx: &egui::Context, passthrough: bool) {
+        if passthrough != self.passthrough_active {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(passthrough));
+            self.passthrough_active = passthrough;
         }
     }
 
@@ -151,9 +182,8 @@ impl ExImgApp {
         }
     }
 
-    pub(crate) fn set_click_through(&mut self, ctx: &egui::Context, enabled: bool) {
+    pub(crate) fn set_click_through(&mut self, enabled: bool) {
         self.click_through = enabled;
-        ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(enabled));
     }
 
     pub(crate) fn toggle_mirrored(&mut self) {
@@ -425,7 +455,7 @@ impl eframe::App for ExImgApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(poll_interval));
         if let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
             if event.id == self.click_through_hotkey_id && event.state == HotKeyState::Pressed {
-                self.set_click_through(ctx, !self.click_through);
+                self.set_click_through(!self.click_through);
             }
         }
 

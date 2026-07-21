@@ -7,6 +7,7 @@ mod history;
 mod hittest;
 mod hotkeys;
 mod i18n;
+mod settings;
 mod ui;
 
 use std::path::PathBuf;
@@ -15,6 +16,7 @@ use eframe::egui;
 
 use app::{ExImgApp, MIN_SIZE};
 use geometry::load_geometry;
+use settings::{load_settings, RendererBackend};
 
 fn main() -> eframe::Result<()> {
     let initial_path = std::env::args().nth(1).map(PathBuf::from);
@@ -23,6 +25,7 @@ fn main() -> eframe::Result<()> {
         .unwrap_or_else(std::env::temp_dir)
         .join("ExImg");
     let saved_geometry = load_geometry(&data_dir);
+    let renderer_backend = load_settings(&data_dir).renderer_backend;
 
     let icon = {
         const ICON_BYTES: &[u8] = include_bytes!("../assets/icon_256.png");
@@ -56,6 +59,16 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        // glow (OpenGL) is lighter, but doesn't composite per-pixel window
+        // transparency correctly on Windows: the pinned overlay's
+        // "invisible" areas render solid black instead of see-through.
+        // wgpu (DirectX/Vulkan/Metal) integrates properly with the
+        // desktop compositor. User-selectable in Settings; takes effect on
+        // next launch since the backend can't be swapped while running.
+        renderer: match renderer_backend {
+            RendererBackend::Wgpu => eframe::Renderer::Wgpu,
+            RendererBackend::Glow => eframe::Renderer::Glow,
+        },
         ..Default::default()
     };
 

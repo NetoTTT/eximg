@@ -1,17 +1,23 @@
 //! Smart hover for the pinned overlay window.
 //!
-//! Instead of hooking the window's native message procedure (tried once,
-//! reverted: it fought with egui's GPU-composited transparent window and
-//! made things janky), this just polls the OS cursor position once per
-//! frame with the same plain Win32 calls a lot of apps use for this
-//! (`GetCursorPos` + `ScreenToClient`) and feeds the result into the
-//! already-working `ViewportCommand::MousePassthrough` toggle: interactive
+//! Every frame, plain Win32 calls (`GetCursorPos` + `ScreenToClient`) find
+//! out whether the cursor is over a non-transparent pixel of the image.
+//! That result drives `ViewportCommand::MousePassthrough`: interactive
 //! while the cursor is over the image, click-through everywhere else.
+//!
+//! (A window-procedure hook answering `WM_NCHITTEST` directly was tried as
+//! an alternative, to avoid touching the native `WS_EX_TRANSPARENT` style
+//! at all. It turned out Windows only honors per-pixel hit-test answers
+//! like that when the style is *not* set, and ignores them entirely once
+//! it is - so there's no way to get selective click-through without
+//! toggling the style dynamically anyway. `MousePassthrough` already does
+//! exactly that, so we just use it directly.)
 
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 fn hwnd_from_frame(frame: &eframe::Frame) -> Option<HWND> {
@@ -20,6 +26,16 @@ fn hwnd_from_frame(frame: &eframe::Frame) -> Option<HWND> {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut core::ffi::c_void)),
         _ => None,
     }
+}
+
+/// Whether Alt is physically held down right now, queried directly from
+/// the OS (`GetAsyncKeyState`) rather than egui's own modifier state.
+/// This matters because once the window is click-through/unfocused, it
+/// stops receiving keyboard input entirely, so egui's `Modifiers` would
+/// never see the Alt press while drawing in another (focused) app.
+pub(crate) fn alt_is_held() -> bool {
+    // The high bit is set when the key is currently down.
+    (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } as u16 & 0x8000) != 0
 }
 
 const ALPHA_THRESHOLD: u8 = 10;

@@ -29,7 +29,7 @@ impl ExImgApp {
 
                 let Some(img) = &self.image else {
                     #[cfg(windows)]
-                    self.apply_auto_passthrough(ctx, Some(false));
+                    self.apply_click_through(ctx, Some(false));
                     if !self.always_on_top {
                         let hint = self.tr().drop_hint;
                         ui.centered_and_justified(|ui| {
@@ -41,7 +41,7 @@ impl ExImgApp {
                 // Grab everything we need from `img` up front, so its
                 // borrow of `self.image` ends here and we're free to call
                 // `&mut self` methods (forget_zoom_toggle,
-                // update_auto_passthrough) for the rest of this closure.
+                // apply_click_through) for the rest of this closure.
                 let img_size = img.size;
                 let display_texture_id = if self.mirrored {
                     img.mirrored_texture.as_ref().unwrap_or(&img.texture).id()
@@ -97,7 +97,7 @@ impl ExImgApp {
                     let hovering = self.image.as_ref().and_then(|img| {
                         crate::hittest::cursor_hits_image(frame, rect_phys, &img.rgba, mirrored)
                     });
-                    self.apply_auto_passthrough(ctx, hovering);
+                    self.apply_click_through(ctx, hovering);
                 }
 
                 let sized_texture = egui::load::SizedTexture::new(display_texture_id, img_size);
