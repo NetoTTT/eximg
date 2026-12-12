@@ -41,7 +41,7 @@ pub(crate) fn alt_is_held() -> bool {
 const ALPHA_THRESHOLD: u8 = 10;
 
 /// Returns whether the OS cursor is currently over a non-transparent pixel
-/// of the image within `rect_phys` (its on-screen rect, in physical-pixel
+/// of the image within `rect_phys` (its on-screen, rotated bounding rect, in physical-pixel
 /// client coordinates), or `None` if that can't be determined yet (no
 /// window handle, or the Win32 calls failed).
 ///
@@ -53,6 +53,7 @@ pub(crate) fn cursor_hits_image(
     rect_phys: egui::Rect,
     rgba: &image::RgbaImage,
     mirrored: bool,
+    rotation: u8,
 ) -> Option<bool> {
     let hwnd = hwnd_from_frame(frame)?;
     let mut pt = POINT::default();
@@ -68,8 +69,11 @@ pub(crate) fn cursor_hits_image(
         return Some(false);
     }
 
-    let rel_x = (x - rect_phys.min.x) / rect_phys.width();
-    let rel_y = (y - rect_phys.min.y) / rect_phys.height();
+    let (rel_x, rel_y) = crate::state::view::unrotate(
+        (x - rect_phys.min.x) / rect_phys.width(),
+        (y - rect_phys.min.y) / rect_phys.height(),
+        rotation,
+    );
     let w = rgba.width() as i32;
     let h = rgba.height() as i32;
     let mut sx = (rel_x * w as f32).floor() as i32;

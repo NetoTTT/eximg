@@ -1,31 +1,33 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod action;
 mod app;
-mod geometry;
-mod history;
-#[cfg(windows)]
-mod hittest;
-mod hotkeys;
 mod i18n;
-mod settings;
+mod input;
+mod persist;
+mod platform;
+mod state;
+mod thumbnails;
 mod ui;
 
 use std::path::PathBuf;
 
 use eframe::egui;
 
-use app::{ExImgApp, MIN_SIZE};
-use geometry::load_geometry;
-use settings::{load_settings, RendererBackend};
+use action::{Action, LoadMode, dispatch};
+use app::ExImgApp;
+use persist::Store;
+use persist::geometry::load_geometry;
+use persist::settings::{RendererBackend, load_settings};
+use state::image::MIN_SIZE;
 
 fn main() -> eframe::Result<()> {
     let initial_path = std::env::args().nth(1).map(PathBuf::from);
 
-    let data_dir = dirs::data_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("ExImg");
-    let saved_geometry = load_geometry(&data_dir);
-    let renderer_backend = load_settings(&data_dir).renderer_backend;
+    let store = Store::open();
+    let saved_geometry = load_geometry(&store);
+    let settings = load_settings(&store);
+    let renderer_backend = settings.renderer_backend;
 
     let icon = {
         const ICON_BYTES: &[u8] = include_bytes!("../assets/icon_256.png");
@@ -76,10 +78,10 @@ fn main() -> eframe::Result<()> {
         "ExImg",
         options,
         Box::new(move |cc| {
-            let mut app = ExImgApp::new(initial_path.clone());
-            if let Some(path) = &initial_path {
-                let monitor_size = cc.egui_ctx.input(|i| i.viewport().monitor_size);
-                app.load_from_path(&cc.egui_ctx, path, monitor_size, true);
+            ui::theme::apply_theme(&cc.egui_ctx);
+            let mut app = ExImgApp::new(store, settings, initial_path.clone());
+            if let Some(path) = initial_path {
+                dispatch(&mut app, &cc.egui_ctx, Action::LoadPath(path, LoadMode::ResizeWindow));
             }
             Ok(Box::new(app))
         }),

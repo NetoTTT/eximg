@@ -1,9 +1,9 @@
 [package]
 name = "eximg"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "ExImg - a fast reference image viewer for artists"
-authors = ["ExImg"]
+authors = ["NetoTTT"]
 license = "GPL-3.0-or-later"
 build = "build.rs"
 
@@ -33,7 +33,7 @@ winres = "0.1"
 product_name = "ExImg"
 identifier = "com.eximg.app"
 description = "A fast reference image viewer for artists"
-authors = ["ExImg"]
+authors = ["NetoTTT"]
 license_file = "LICENSE"
 icons = ["assets/icon.ico"]
 formats = ["nsis"]
@@ -43,3 +43,8 @@ before_packaging_command = "cargo build --release"
 [profile.release]
 opt-level = 3
 lto = true
+codegen-units = 1
+debug = false
+# Keep symbol names but drop debug info: fully stripped binaries look more
+# opaque to AV heuristics. Never pack the exe with UPX or similar.
+strip = "debuginfo"
